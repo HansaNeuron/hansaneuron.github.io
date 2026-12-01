@@ -5,7 +5,7 @@
  * Performs a technical quick check of a publicly reachable website in two
  * categories:
  *   security   — SSL, https redirect, HSTS, security headers, WordPress
- *                version exposure, PHP version exposure/outdated PHP,
+ *                version exposure, PHP version exposure/outdated/end-of-life PHP,
  *                mixed content, response time
  *   compliance — technical indicators relating to German law for practice
  *                websites (§ 5 DDG, Art. 13 DSGVO, § 25 TDDDG, BFSG):
@@ -176,13 +176,23 @@ export async function onRequestPost({ request }) {
     sec('wp_version', 'info', { wordpress: false });
   }
 
-  // PHP version exposure / outdated PHP (CVE-2026-109618, CVE-2026-109619)
-  // Reads only the response headers already received — no probing of the
+  // PHP version exposure / outdated / end-of-life PHP
+  // Reads only the response headers already received — no probing of any
   // vulnerable code path. A version banner cannot prove a server is patched
   // or unpatched (distributions backport fixes without bumping the number),
   // so results are worded as indicators and ask the host to confirm.
-  // Fixed releases of 2026-10-21 per php.net:
-  const PHP_FIXED = { '8.5': 12, '8.4': 27, '8.3': 36, '8.2': 35 };
+  // Latest security releases per php.net: 19 Nov 2026 (8.2.36 / 8.3.37 /
+  // 8.4.28 / 8.5.13; 8.6.0 GA the same day carries the fixes). Previous:
+  // 21 Oct 2026 (CVE-2026-109618, CVE-2026-109619).
+  // UPDATE PHP_FIXED ON EVERY PHP SECURITY RELEASE, and the date in the
+  // php_version texts in website-check.html (DE + EN).
+  const PHP_FIXED = { '8.6': 0, '8.5': 13, '8.4': 28, '8.3': 37, '8.2': 36 };
+  // End of security support per php.net. From the day after, the branch is
+  // treated as end of life (fail). Before that, a warn with an upgrade notice.
+  const PHP_EOL = { '8.2': '2026-12-31' };
+  const PHP_MIN_SUPPORTED = '8.3.37';
+  const today = new Date().toISOString().slice(0, 10);
+  const eolDe = d => d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4);
   const poweredBy = h.get('x-powered-by') || '';
   const serverHdr = h.get('server') || '';
   const phpVer = (poweredBy + ' ' + serverHdr).match(/PHP\/(\d+)\.(\d+)(?:\.(\d+))?(?:-?(alpha|beta|RC)(\d*))?/i);
@@ -192,16 +202,19 @@ export async function onRequestPost({ request }) {
     const branch = maj + '.' + min;
     const version = pat !== undefined ? branch + '.' + pat : branch;
     const major = Number(maj), minor = Number(min);
-    if (major < 8 || (major === 8 && minor < 2)) {
-      sec('php_version', 'fail', { version, fixed: '8.2.35+' });          // end of life
+    const eolDate = PHP_EOL[branch];
+    if (major < 8 || (major === 8 && minor < 2) || (eolDate && today > eolDate)) {
+      sec('php_version', 'fail', { version, branch, fixed: PHP_MIN_SUPPORTED + '+', variant: 'eol' }); // end of life
+    } else if (pre) {
+      sec('php_version', 'fail', { version: version + pre + (preNum || ''), fixed: (branch in PHP_FIXED ? branch + '.' + PHP_FIXED[branch] : PHP_MIN_SUPPORTED + '+') }); // pre-release on a live site
     } else if (branch in PHP_FIXED) {
       if (pat === undefined || Number(pat) < PHP_FIXED[branch]) {
         sec('php_version', 'fail', { version, fixed: branch + '.' + PHP_FIXED[branch] });
+      } else if (eolDate) {
+        sec('php_version', 'warn', { version, branch, eol: eolDe(eolDate), variant: 'eol' }); // patched, but support ends soon
       } else {
         sec('php_version', 'warn', { version });                          // current, but exposed
       }
-    } else if (branch === '8.6' && pre && !(/^rc$/i.test(pre) && Number(preNum) >= 4)) {
-      sec('php_version', 'fail', { version: version + pre + (preNum || ''), fixed: '8.6.0RC4' }); // pre-release without fix
     } else {
       sec('php_version', 'warn', { version });                            // newer branch
     }
