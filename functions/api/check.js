@@ -204,7 +204,7 @@ export async function onRequestPost({ request }) {
     const major = Number(maj), minor = Number(min);
     const eolDate = PHP_EOL[branch];
     if (major < 8 || (major === 8 && minor < 2) || (eolDate && today > eolDate)) {
-      sec('php_version', 'fail', { version, branch, fixed: PHP_MIN_SUPPORTED + '+', variant: 'eol' }); // end of life
+      sec('php_version', 'fail', { version, branch, fixed: PHP_MIN_SUPPORTED, variant: 'eol' }); // end of life
     } else if (pre) {
       sec('php_version', 'fail', { version: version + pre + (preNum || ''), fixed: (branch in PHP_FIXED ? branch + '.' + PHP_FIXED[branch] : PHP_MIN_SUPPORTED + '+') }); // pre-release on a live site
     } else if (branch in PHP_FIXED) {
